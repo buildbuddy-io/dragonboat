@@ -299,3 +299,34 @@ func TestDefaultEngineConfig(t *testing.T) {
 		t.Errorf("default engine configure not set")
 	}
 }
+
+func TestInitialSnapshotIndexValidation(t *testing.T) {
+	base := func() Config {
+		return Config{
+			ReplicaID:            1,
+			ShardID:              1,
+			ElectionRTT:          10,
+			HeartbeatRTT:         1,
+			InitialSnapshotIndex: 10,
+		}
+	}
+	c := base()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("expected valid config with InitialSnapshotIndex, got %v", err)
+	}
+	c = base()
+	c.IsNonVoting = true
+	if err := c.Validate(); err == nil {
+		t.Fatalf("expected error for non-voting node with InitialSnapshotIndex")
+	}
+	c = base()
+	c.IsObserver = true
+	if err := c.Validate(); err == nil {
+		t.Fatalf("expected error for observer node with InitialSnapshotIndex")
+	}
+	c = base()
+	c.IsWitness = true
+	if err := c.Validate(); err == nil {
+		t.Fatalf("expected error for witness node with InitialSnapshotIndex")
+	}
+}

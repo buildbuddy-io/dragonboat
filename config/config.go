@@ -196,6 +196,19 @@ type Config struct {
 	// WaitReady specifies whether to wait for the node to transition
 	// from recovering to ready state before returning from StartReplica.
 	WaitReady bool
+	// InitialSnapshotIndex, when non-zero, bootstraps a new on-disk Raft
+	// replica with a metadata-only dummy snapshot at (Index:
+	// InitialSnapshotIndex, Term: 1, OnDiskIndex: InitialSnapshotIndex)
+	// containing the initial members instead of bootstrapping Raft log entries
+	// 1..N. The Raft log starts at FirstIndex = InitialSnapshotIndex + 1, so
+	// any lagging or joining replica starting empty at index 0 is forced to
+	// catch up via a full streamed snapshot rather than replaying from index 1.
+	//
+	// Only valid for IOnDiskStateMachine replicas started with join=false and
+	// non-empty initialMembers. The state machine's Open() method must return
+	// InitialSnapshotIndex on initial open (matching the pre-populated on-disk
+	// state). Ignored when restarting an already-bootstrapped replica.
+	InitialSnapshotIndex uint64
 }
 
 // Validate validates the Config instance and return an error when any member
@@ -236,6 +249,9 @@ func (c *Config) Validate() error {
 	}
 	if c.IsWitness && c.IsNonVoting {
 		return errors.New("witness node can not be a non-voting node")
+	}
+	if c.InitialSnapshotIndex > 0 && (c.IsWitness || c.IsNonVoting) {
+		return errors.New("witness or non-voting node can not use InitialSnapshotIndex")
 	}
 	return nil
 }

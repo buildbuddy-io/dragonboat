@@ -69,7 +69,9 @@ func Launch(config config.Config,
 		dn(config.ShardID, config.ReplicaID), initial, newNode)
 	p := Peer{raft: newRaft(config, logdb)}
 	p.raft.events = events
-	p.prevState = p.raft.raftState()
+	if st, _ := logdb.NodeState(); !pb.IsEmptyState(st) {
+		p.prevState = p.raft.raftState()
+	}
 	if initial && newNode {
 		p.raft.becomeFollower(1, NoLeader)
 		bootstrap(p.raft, addresses)

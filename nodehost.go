@@ -1501,11 +1501,49 @@ func (nh *NodeHost) bootstrapShard(initialMembers map[uint64]Target,
 		if !join && len(initialMembers) == 0 {
 			return nil, false, ErrShardNotBootstrapped
 		}
+		// Clean up any leftover snapshot left behind by a crash between
+		// SaveSnapshots and SaveBootstrapInfo so a subsequent start (such as
+		// join=true) never loads an orphaned snapshot against an empty SM.
+		if existingSS, ssErr := nh.mu.logdb.GetSnapshot(cfg.ShardID, cfg.ReplicaID); ssErr != nil {
+			return nil, false, ssErr
+		} else if !pb.IsEmptySnapshot(existingSS) {
+			if rmErr := nh.mu.logdb.RemoveNodeData(cfg.ShardID, cfg.ReplicaID); rmErr != nil {
+				return nil, false, rmErr
+			}
+		}
 		var members map[uint64]string
 		if !join {
 			members = initialMembers
 		}
 		bi = pb.NewBootstrapInfo(join, smType, initialMembers)
+		if !join && cfg.InitialSnapshotIndex > 0 {
+			addresses := make(map[uint64]string, len(bi.Addresses))
+			for nid, addr := range bi.Addresses {
+				addresses[nid] = addr
+			}
+			ss := pb.Snapshot{
+				ShardID:     cfg.ShardID,
+				Index:       cfg.InitialSnapshotIndex,
+				Term:        1,
+				OnDiskIndex: cfg.InitialSnapshotIndex,
+				Dummy:       true,
+				Type:        pb.OnDiskStateMachine,
+				Membership: pb.Membership{
+					ConfigChangeId: cfg.InitialSnapshotIndex,
+					Addresses:      addresses,
+				},
+			}
+			// Persist the dummy snapshot before SaveBootstrapInfo so a crash
+			// after SaveBootstrapInfo never falls back to 1..N log bootstrap on
+			// restart (when InitialSnapshotIndex is 0).
+			if err := nh.mu.logdb.SaveSnapshots([]pb.Update{{
+				ShardID:   cfg.ShardID,
+				ReplicaID: cfg.ReplicaID,
+				Snapshot:  ss,
+			}}); err != nil {
+				return nil, false, err
+			}
+		}
 		err := nh.mu.logdb.SaveBootstrapInfo(cfg.ShardID, cfg.ReplicaID, bi)
 		if err != nil {
 			return nil, false, err
@@ -1550,6 +1588,14 @@ func (nh *NodeHost) startShard(initialMembers map[uint64]Target,
 			return nil, ErrShardAlreadyExist
 		}
 		if join && len(initialMembers) > 0 {
+			return nil, ErrInvalidShardSettings
+		}
+		// InitialSnapshotIndex is only valid when bootstrapping a brand-new
+		// voting OnDiskStateMachine replica with pre-existing local state:
+		// in-memory SMs always start empty, witnesses store no SM state,
+		// non-voting/observer nodes are not initial bootstrap members, and
+		// join=true replicas start empty to catch up from the cluster.
+		if cfg.InitialSnapshotIndex > 0 && (join || smType != pb.OnDiskStateMachine || cfg.IsWitness || cfg.IsNonVoting || cfg.IsObserver) {
 			return nil, ErrInvalidShardSettings
 		}
 		peers, im, err := nh.bootstrapShard(initialMembers, join, cfg, smType)

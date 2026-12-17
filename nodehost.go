@@ -1590,6 +1590,11 @@ func (nh *NodeHost) startShard(initialMembers map[uint64]Target,
 		if join && len(initialMembers) > 0 {
 			return nil, ErrInvalidShardSettings
 		}
+		// InitialSnapshotIndex is only valid when bootstrapping a brand-new
+		// voting OnDiskStateMachine replica with pre-existing local state:
+		// in-memory SMs always start empty, witnesses store no SM state,
+		// non-voting/observer nodes are not initial bootstrap members, and
+		// join=true replicas start empty to catch up from the cluster.
 		if cfg.InitialSnapshotIndex > 0 && (join || smType != pb.OnDiskStateMachine || cfg.IsWitness || cfg.IsNonVoting || cfg.IsObserver) {
 			return nil, ErrInvalidShardSettings
 		}

@@ -278,6 +278,12 @@ func newRaft(c config.Config, logdb ILogDB) *raft {
 	r.resetMatchValueArray()
 	if !pb.IsEmptyState(st) {
 		r.loadState(st)
+	} else if firstIndex, _ := logdb.GetRange(); firstIndex > 1 {
+		// Pre-truncated bootstrap seeds a snapshot before any RaftState is
+		// persisted; start at the snapshot's term so currentTerm >= lastLogTerm.
+		if markerTerm, err := logdb.Term(firstIndex - 1); err == nil && markerTerm > 0 {
+			r.term = markerTerm
+		}
 	}
 	// Set node initial state.
 	if c.IsNonVoting {

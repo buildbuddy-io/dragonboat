@@ -1364,6 +1364,56 @@ func TestRemoveNodeData(t *testing.T) {
 	runLogDBTest(t, tf, fs)
 }
 
+func TestRemoveNodeDataResetsSnapshotIndexCache(t *testing.T) {
+	tf := func(t *testing.T, db raftio.ILogDB) {
+		const (
+			shardID   uint64 = 7
+			replicaID uint64 = 3
+		)
+		save := func(idx uint64) {
+			t.Helper()
+			require.NoError(t, db.SaveSnapshots([]pb.Update{{
+				ShardID:   shardID,
+				ReplicaID: replicaID,
+				Snapshot: pb.Snapshot{
+					ShardID: shardID,
+					Index:   idx,
+					Term:    1,
+					Dummy:   true,
+					Type:    pb.OnDiskStateMachine,
+				},
+			}}))
+		}
+
+		// Save a snapshot at index 100 and read it back (populating the cache).
+		save(100)
+		ss, err := db.GetSnapshot(shardID, replicaID)
+		require.NoError(t, err)
+		require.Equal(t, uint64(100), ss.Index)
+
+		// RemoveNodeData must clear the cached snapshot index so a subsequent
+		// snapshot at the same index (100) is persisted rather than skipped.
+		require.NoError(t, db.RemoveNodeData(shardID, replicaID))
+		ss, err = db.GetSnapshot(shardID, replicaID)
+		require.NoError(t, err)
+		require.True(t, pb.IsEmptySnapshot(ss))
+
+		save(100)
+		ss, err = db.GetSnapshot(shardID, replicaID)
+		require.NoError(t, err)
+		require.Equal(t, uint64(100), ss.Index)
+
+		// And a subsequent snapshot at a lower index (50) must also be persisted.
+		require.NoError(t, db.RemoveNodeData(shardID, replicaID))
+		save(50)
+		ss, err = db.GetSnapshot(shardID, replicaID)
+		require.NoError(t, err)
+		require.Equal(t, uint64(50), ss.Index)
+	}
+	fs := vfs.GetTestFS()
+	runLogDBTest(t, tf, fs)
+}
+
 func TestImportSnapshot(t *testing.T) {
 	tf := func(t *testing.T, db raftio.ILogDB) {
 		shardID := uint64(2)

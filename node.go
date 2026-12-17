@@ -122,9 +122,9 @@ type node struct {
 	instanceID            uint64
 	initializedFlag       uint64
 	closeOnce             sync.Once
-	raftMu                sync.Mutex
-	new                   bool
-	logDBLimited          bool
+	raftMu       sync.Mutex
+	new          bool
+	logDBLimited bool
 	rateLimited           bool
 	notifyCommit          bool
 }
@@ -676,7 +676,7 @@ func (n *node) replayLog(shardID uint64, replicaID uint64) (bool, error) {
 	}
 	rs, err := n.logdb.ReadRaftState(shardID, replicaID, ss.Index)
 	if errors.Is(err, raftio.ErrNoSavedLog) {
-		return true, nil
+		return ss.Index == 0, nil
 	}
 	if err != nil {
 		return false, errors.Wrapf(err, "%s ReadRaftState failed", n.id())
@@ -853,6 +853,16 @@ func (n *node) recover(rec rsm.Task) (_ uint64, err error) {
 		}
 		if idx > 0 && rec.NewNode {
 			plog.Panicf("%s new node at non-zero index %d", n.id(), idx)
+		}
+		if ss := n.logReader.Snapshot(); !pb.IsEmptySnapshot(ss) {
+			if err := ss.Unref(); err != nil {
+				return 0, err
+			}
+			_, last := n.logReader.GetRange()
+			if !ss.Imported && idx > last {
+				plog.Panicf("%s on disk SM opened at index %d, last log index %d",
+					n.id(), idx, last)
+			}
 		}
 	}
 	ss, err := n.sm.Recover(rec)

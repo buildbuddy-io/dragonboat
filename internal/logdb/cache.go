@@ -74,6 +74,13 @@ func (r *cache) setSnapshotIndex(shardID uint64, replicaID uint64, index uint64)
 	r.snapshotIndex[key] = index
 }
 
+func (r *cache) deleteSnapshotIndex(shardID uint64, replicaID uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := raftio.NodeInfo{ShardID: shardID, ReplicaID: replicaID}
+	delete(r.snapshotIndex, key)
+}
+
 func (r *cache) trySaveSnapshot(shardID uint64,
 	replicaID uint64, index uint64) bool {
 	r.mu.Lock()
